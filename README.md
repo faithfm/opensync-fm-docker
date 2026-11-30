@@ -25,7 +25,7 @@ Converts an Icecast Stream to an OpenSyncFM-style segmented audio stream - strea
 
 ## Installation
 
-On a Linux host with Git, clone this deployment repository and run the installer:
+On a Linux host with Git, run:
 
 ```bash
 git clone https://github.com/faithfm/opensync-fm-docker.git
@@ -33,13 +33,27 @@ cd opensync-fm-docker
 sudo ./install.sh
 ```
 
-The installer uses your existing Docker Engine. On a Debian/Ubuntu-family host with systemd, it can also install the distribution's `docker.io` package. Use a local Docker daemon. The published image targets 64-bit ARM and x86 Linux.
+The installer uses Python 3.8 or newer and a local Docker Engine. On Debian/Ubuntu-family systems with systemd, it installs missing dependencies using apt. The published image supports 64-bit ARM and x86 Linux. Setup creates the service account (UID 2001, GID 901) and installs `osfm` in `/usr/local/bin`. Log in again to use your new storage group membership.
 
-The installer creates the `opensyncfm` account (UID 2001, GID 901), prepares persistent storage under `/opensyncfm`, and installs the helper from this checkout into `/usr/local/bin/osfm`. On a fresh installation it pulls `faithfm/opensyncfm:latest` from Docker Hub and starts the container. Rerunning the installer updates the helper and keeps any existing container and configuration. Use `osfm refresh` when you intend to pull an update and recreate the container. If you ran the installer with sudo, log in again to use your new storage group membership.
+The default instance uses container `opensyncfm`, storage `/opensyncfm`, and host TCP port 4000. Enter an optional site tag at the prompt, or press Enter to keep the current setting. Setting a tag updates `system-tag` in the instance's `meta.json` and preserves its other fields.
 
-To identify a site in the dashboard, optionally set the `system-tag` field in `/opensyncfm/meta.json`, for example `{ "system-tag": "site name" }`.
+If the installer finds existing storage or a container, choose **Reuse**, **New instance**, or **Quit**. Reuse adopts compatible storage and preserves the current state of an existing container, including a stopped one. A new instance gets its own name and storage directory. If the proposed port is busy, setup offers an existing managed instance when identifiable, or asks for another port. An unrelated listener keeps its port.
 
-The dashboard is published on TCP port 4000 on all host interfaces. Install on a trusted management network or restrict access to that port at the network boundary. The installer leaves firewall policy to the operator.
+For an unattended install, supply the settings on the command line:
+
+```bash
+sudo ./install.sh --instance north --port 4001 --site-tag "North transmitter"
+```
+
+This creates container `opensyncfm-north` with storage in `/opensyncfm-north`. Use `--reuse` to explicitly adopt a pre-existing directory in unattended setup. Omit `--site-tag` to preserve the existing tag. The installer remembers the host port in `/etc/opensyncfm/ports/<instance>`. Each container listens on port 4000 internally. Instances on the same host share its physical audio hardware. Assign distinct audio devices if you enable multiple precision players.
+
+When UFW is installed, setup runs `ufw allow <host-port>/tcp`. An inactive UFW stays inactive. Docker publishes the dashboard on all host interfaces, so use a trusted management network or restrict access at the network boundary.
+
+### Updating
+
+Run `osfm refresh` for the default instance or `osfm refresh north` for the named example. The helper pulls `faithfm/opensyncfm:latest` from Docker Hub, then stops and recreates the selected container with its existing host port and storage. Allow for a brief interruption to playback or recording. Other running instances keep their current image until individually recreated.
+
+To download the image ahead of maintenance, use `osfm pull`. This does not switch a running container over. `osfm restart [instance]` recreates it with the locally available image. To update the installer and helper themselves, pull this Git repository and rerun the installer for the existing instance.
 
 Studio can run on a server without a sound device. For Broadcast, configure the sound card on the host first so that `/dev/snd` exists when the container starts. If you add it later, run `osfm restart` to pass it through. Continue below to configure the stream and playback settings.
 
