@@ -25,41 +25,23 @@ Converts an Icecast Stream to an OpenSyncFM-style segmented audio stream - strea
 
 ## Installation
 
+On a Linux host with Git, clone this deployment repository and run the installer:
+
 ```bash
-# Create user/group with matching UID/GID for the container
-sudo groupadd -g 901 opensyncfm
-sudo useradd -u 2001 -g opensyncfm opensyncfm
-sudo usermod -a -G audio opensyncfm             # ensure opensyncfm user is in audio group
-sudo usermod -a -G opensyncfm $USER             # ensure current user can access opensyncfm storage folder
-
-# (restart your shell session before continuing)
-
-# Create storage folders
-sudo mkdir -p /opensyncfm/logs
-sudo mkdir -p /opensyncfm/debug
-sudo chown -R opensyncfm:opensyncfm /opensyncfm       # ownership
-sudo chmod -R g+w,g+s /opensyncfm                     # group write permissions, setgid ensures new files inherit group
-
-# Configure firewall ports   (IF UFW INSTALLED)
-sudo ufw allow 4000
-
-# Install docker
-curl -fsSL https://get.docker.com -o get-docker.sh
-sudo sh get-docker.sh
-sudo usermod -aG docker $USER
-
-# install 'osfm' helper script
-sudo curl -fsSL https://raw.githubusercontent.com/faithfm/opensync-fm/master/osfm -o /usr/local/bin/osfm
-sudo chmod 755 /usr/local/bin/osfm
-
-# optionally configure a system tag to identify this system
-echo '{ "system-tag": "my tag" }' > /opensyncfm/meta.json
-
-# use the helper script to pull and start the OpenSync docker app
-osfm pull
-osfm restart
-
+git clone https://github.com/faithfm/opensync-fm-docker.git
+cd opensync-fm-docker
+sudo ./install.sh
 ```
+
+The installer uses your existing Docker Engine. On a Debian/Ubuntu-family host with systemd, it can also install the distribution's `docker.io` package. Use a local Docker daemon. The published image targets 64-bit ARM and x86 Linux.
+
+The installer creates the `opensyncfm` account (UID 2001, GID 901), prepares persistent storage under `/opensyncfm`, and installs the helper from this checkout into `/usr/local/bin/osfm`. On a fresh installation it pulls `faithfm/opensyncfm:latest` from Docker Hub and starts the container. Rerunning the installer updates the helper and keeps any existing container and configuration. Use `osfm refresh` when you intend to pull an update and recreate the container. If you ran the installer with sudo, log in again to use your new storage group membership.
+
+To identify a site in the dashboard, optionally set the `system-tag` field in `/opensyncfm/meta.json`, for example `{ "system-tag": "site name" }`.
+
+The dashboard is published on TCP port 4000 on all host interfaces. Install on a trusted management network or restrict access to that port at the network boundary. The installer leaves firewall policy to the operator.
+
+Studio can run on a server without a sound device. For Broadcast, configure the sound card on the host first so that `/dev/snd` exists when the container starts. If you add it later, run `osfm restart` to pass it through. Continue below to configure the stream and playback settings.
 
 ## Configuration
 

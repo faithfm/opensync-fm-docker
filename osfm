@@ -1,42 +1,69 @@
 #!/bin/bash
 
+set -e
+
+docker_cmd() {
+    if (( EUID == 0 )); then
+        docker "$@"
+    else
+        sudo docker "$@"
+    fi
+}
+
+start_container() {
+    local tag=$1 container_id
+    local -a devices=()
+    if [[ -d /dev/snd ]]; then
+        devices+=(--device /dev/snd)
+    else
+        echo "No /dev/snd found. Studio can run here. Broadcast playback needs a host sound device." >&2
+    fi
+    container_id=$(docker_cmd create --restart unless-stopped -p 4000:4000 \
+        -v "/opensyncfm:/app/storage" "${devices[@]}" \
+        --hostname="$(hostname)" --name opensyncfm "faithfm/opensyncfm:$tag")
+    if ! docker_cmd start "$container_id"; then
+        docker_cmd rm "$container_id"
+        return 1
+    fi
+    docker_cmd container ls
+}
+
+remove_existing() {
+    local existing
+    existing=$(docker_cmd container ls -a --filter 'name=^/opensyncfm$' --format '{{.ID}}')
+    if [[ -n $existing ]]; then
+        docker_cmd stop "$existing"
+        docker_cmd rm "$existing"
+    fi
+}
+
 case "$1" in
     "pull")
-        sudo docker pull faithfm/opensyncfm:latest
+        docker_cmd pull faithfm/opensyncfm:latest
         ;;
     "pull-dev")
-        sudo docker pull faithfm/opensyncfm:dev
+        docker_cmd pull faithfm/opensyncfm:dev
         ;;
     "stop")
-        echo "Stopping opensyncfm..."
-        sudo docker stop opensyncfm
-        sudo docker rm opensyncfm
+        remove_existing
         ;;
     "start")
-        sudo docker run --restart unless-stopped -d -p 4000:4000 -v "/opensyncfm:/app/storage" --device /dev/snd --hostname="$(hostname)" --name opensyncfm faithfm/opensyncfm:latest  &&  docker system prune -a -f
-        sudo docker container ls
+        start_container latest
         ;;
     "start-dev")
-        sudo docker run --restart unless-stopped -d -p 4000:4000 -v "/opensyncfm:/app/storage" --device /dev/snd --hostname="$(hostname)" --name opensyncfm faithfm/opensyncfm:dev
-        sudo docker container ls
+        start_container dev
         ;;
     "restart")
-        echo "Stopping opensyncfm..."
-        sudo docker stop opensyncfm
-        sudo docker rm opensyncfm
-        sudo docker run --restart unless-stopped -d -p 4000:4000 -v "/opensyncfm:/app/storage" --device /dev/snd --hostname="$(hostname)" --name opensyncfm faithfm/opensyncfm:latest  &&  docker system prune -a -f
-        sudo docker container ls
+        remove_existing
+        start_container latest
         ;;
     "refresh")
-        sudo docker pull faithfm/opensyncfm:latest
-        echo "Stopping opensyncfm..."
-        sudo docker stop opensyncfm
-        sudo docker rm opensyncfm
-        sudo docker run --restart unless-stopped -d -p 4000:4000 -v "/opensyncfm:/app/storage" --device /dev/snd --hostname="$(hostname)" --name opensyncfm faithfm/opensyncfm:latest  &&  docker system prune -a -f
-        sudo docker container ls
+        docker_cmd pull faithfm/opensyncfm:latest
+        remove_existing
+        start_container latest
         ;;
     "status")
-        sudo docker container ls
+        docker_cmd container ls
         ;;
     "logs")
         LATEST_LOG=$(ls -t /opensyncfm/logs/opensyncfm-*.json 2>/dev/null | head -1)
@@ -49,7 +76,7 @@ case "$1" in
         fi
         ;;
     "bash")
-        sudo docker exec -it opensyncfm /bin/bash
+        docker_cmd exec -it opensyncfm /bin/bash
         ;;
     *)
         echo "Usage: osfm {pull|pull-dev|stop|start|start-dev|restart|logs|refresh|status|bash}"
