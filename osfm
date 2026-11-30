@@ -1,58 +1,124 @@
 #!/bin/bash
 
+set -e
+
+instance=${2:-default}
+if (( $# > 2 )) || [[ ! $instance =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]]; then
+    echo "Expected a command and an optional instance name." >&2
+    exit 1
+fi
+container=opensyncfm
+port=4000
+profile=/etc/opensyncfm/ports/$instance
+if [[ -f $profile ]]; then
+    read -r port < "$profile"
+    if [[ ! $port =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
+        echo "Invalid host port in $profile" >&2
+        exit 1
+    fi
+elif [[ $instance != default ]]; then
+    echo "Unknown instance '$instance'. Run install.sh --instance $instance first." >&2
+    exit 1
+fi
+if [[ $instance != default ]]; then
+    container=opensyncfm-$instance
+fi
+storage=/$container
+
+docker_cmd() {
+    if (( EUID == 0 )); then
+        docker "$@"
+    else
+        sudo docker "$@"
+    fi
+}
+
+start_container() {
+    local tag=$1 container_id
+    local -a devices=()
+    if [[ -d /dev/snd ]]; then
+        devices+=(--device /dev/snd)
+    else
+        echo "No /dev/snd found. Studio can run here. Broadcast playback needs a host sound device." >&2
+    fi
+    container_id=$(docker_cmd create --restart unless-stopped -p "$port:4000" \
+        -v "$storage:/app/storage" "${devices[@]}" \
+        --hostname="$(hostname)" --name "$container" "faithfm/opensyncfm:$tag")
+    if ! docker_cmd start "$container_id"; then
+        docker_cmd rm "$container_id"
+        return 1
+    fi
+    docker_cmd container ls -a --filter "name=^/${container}$"
+}
+
+remove_existing() {
+    local existing
+    existing=$(docker_cmd container ls -a --filter "name=^/${container}$" --format '{{.ID}}')
+    if [[ -n $existing ]]; then
+        local image mount binding
+        image=$(docker_cmd inspect -f '{{.Config.Image}}' "$existing")
+        mount=$(docker_cmd inspect -f '{{range .Mounts}}{{if eq .Destination "/app/storage"}}{{.Source}}{{end}}{{end}}' "$existing")
+        case "$image" in
+            faithfm/opensyncfm|faithfm/opensyncfm:latest|faithfm/opensyncfm:dev) ;;
+            *) echo "Container $container uses another image. Leaving it in place." >&2; return 1 ;;
+        esac
+        if [[ $mount != "$storage" ]]; then
+            echo "Container $container uses another storage path. Leaving it in place." >&2
+            return 1
+        fi
+        binding=$(docker_cmd inspect -f '{{range (index .HostConfig.PortBindings "4000/tcp")}}{{.HostIp}}:{{.HostPort}}{{end}}' "$existing")
+        if [[ $binding != ":$port" ]]; then
+            echo "Container $container has a different port binding. Leaving it in place." >&2
+            return 1
+        fi
+        docker_cmd stop "$existing"
+        docker_cmd rm "$existing"
+    fi
+}
+
 case "$1" in
     "pull")
-        sudo docker pull faithfm/opensyncfm:latest
+        docker_cmd pull faithfm/opensyncfm:latest
         ;;
     "pull-dev")
-        sudo docker pull faithfm/opensyncfm:dev
+        docker_cmd pull faithfm/opensyncfm:dev
         ;;
     "stop")
-        echo "Stopping opensyncfm..."
-        sudo docker stop opensyncfm
-        sudo docker rm opensyncfm
+        remove_existing
         ;;
     "start")
-        sudo docker run --restart unless-stopped -d -p 4000:4000 -v "/opensyncfm:/app/storage" --device /dev/snd --hostname="$(hostname)" --name opensyncfm faithfm/opensyncfm:latest  &&  docker system prune -a -f
-        sudo docker container ls
+        start_container latest
         ;;
     "start-dev")
-        sudo docker run --restart unless-stopped -d -p 4000:4000 -v "/opensyncfm:/app/storage" --device /dev/snd --hostname="$(hostname)" --name opensyncfm faithfm/opensyncfm:dev
-        sudo docker container ls
+        start_container dev
         ;;
     "restart")
-        echo "Stopping opensyncfm..."
-        sudo docker stop opensyncfm
-        sudo docker rm opensyncfm
-        sudo docker run --restart unless-stopped -d -p 4000:4000 -v "/opensyncfm:/app/storage" --device /dev/snd --hostname="$(hostname)" --name opensyncfm faithfm/opensyncfm:latest  &&  docker system prune -a -f
-        sudo docker container ls
+        remove_existing
+        start_container latest
         ;;
     "refresh")
-        sudo docker pull faithfm/opensyncfm:latest
-        echo "Stopping opensyncfm..."
-        sudo docker stop opensyncfm
-        sudo docker rm opensyncfm
-        sudo docker run --restart unless-stopped -d -p 4000:4000 -v "/opensyncfm:/app/storage" --device /dev/snd --hostname="$(hostname)" --name opensyncfm faithfm/opensyncfm:latest  &&  docker system prune -a -f
-        sudo docker container ls
+        docker_cmd pull faithfm/opensyncfm:latest
+        remove_existing
+        start_container latest
         ;;
     "status")
-        sudo docker container ls
+        docker_cmd container ls -a --filter "name=^/${container}$"
         ;;
     "logs")
-        LATEST_LOG=$(ls -t /opensyncfm/logs/opensyncfm-*.json 2>/dev/null | head -1)
+        LATEST_LOG=$(ls -t "$storage"/logs/opensyncfm-*.json 2>/dev/null | head -1)
         if [ -n "$LATEST_LOG" ]; then
             echo "Tailing most recent log file: $LATEST_LOG"
             tail -f "$LATEST_LOG"
         else
-            echo "No log files found matching /opensyncfm/logs/opensyncfm-*.json"
+            echo "No log files found matching $storage/logs/opensyncfm-*.json"
             exit 1
         fi
         ;;
     "bash")
-        sudo docker exec -it opensyncfm /bin/bash
+        docker_cmd exec -it "$container" /bin/bash
         ;;
     *)
-        echo "Usage: osfm {pull|pull-dev|stop|start|start-dev|restart|logs|refresh|status|bash}"
+        echo "Usage: osfm {pull|pull-dev|stop|start|start-dev|restart|logs|refresh|status|bash} [instance]"
         exit 1
         ;;
 esac
